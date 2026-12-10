@@ -54,8 +54,6 @@ def safe_print(msg):
 def download_drive_folder(folder_url=None, output_dir="downloads"):
     """
     ดาวน์โหลดและอัปเดตไฟล์ทั้งหมดจาก Google Drive Folder ให้เป็นปัจจุบันเสมอ
-    โดยใช้เทคนิคดึงรายการไฟล์แบบ skip_download ก่อน แล้วดาวน์โหลดทีละไฟล์ด้วย requests/gdown
-    ทำให้มั่นใจได้ว่าไฟล์ใหม่จะถูกดึงลงมาเสมอ และหากมีไฟล์ใดติด permission จะไม่กระทบไฟล์อื่น
     """
     if not folder_url:
         folder_url = GDRIVE_FOLDER_URL or DEFAULT_DRIVE_FOLDER
@@ -64,7 +62,6 @@ def download_drive_folder(folder_url=None, output_dir="downloads"):
 
     downloaded_files = []
     try:
-        # ดึงรายชื่อไฟล์ทั้งหมดในโฟลเดอร์ Google Drive
         drive_files = gdown.download_folder(
             url=folder_url,
             output=output_dir,
@@ -76,11 +73,9 @@ def download_drive_folder(folder_url=None, output_dir="downloads"):
             for df in drive_files:
                 out_path = os.path.join(output_dir, df.path)
                 try:
-                    # ดาวน์โหลดโดยตรงผ่าน endpoint uc
                     dl_url = f"https://drive.google.com/uc?id={df.id}&export=download"
                     res = requests.get(dl_url, allow_redirects=True, timeout=60)
                     if res.status_code == 200 and len(res.content) > 500:
-                        # ตรวจสอบว่าเป็นไฟล์ Excel จริง (XLS หรือ XLSX)
                         if res.content.startswith(b"\xd0\xcf\x11\xe0") or res.content.startswith(b"PK"):
                             with open(out_path, "wb") as f:
                                 f.write(res.content)
@@ -88,7 +83,6 @@ def download_drive_folder(folder_url=None, output_dir="downloads"):
                             logger.info(f"✅ ดาวน์โหลดสำเร็จ: {df.path} ({len(res.content)} bytes)")
                             continue
 
-                    # ถ้า direct request ไม่ได้ไฟล์ Excel ให้ลองใช้ gdown.download
                     logger.info(f"ลองดาวน์โหลด {df.path} ผ่าน gdown.download...")
                     dl_res = gdown.download(id=df.id, output=out_path, quiet=True)
                     if dl_res:
@@ -97,7 +91,6 @@ def download_drive_folder(folder_url=None, output_dir="downloads"):
                 except Exception as file_err:
                     logger.warning(f"⚠️ ไม่สามารถดาวน์โหลดไฟล์ {df.path} ได้: {file_err}")
 
-            # ทำความสะอาดไฟล์ใน downloads ที่ถูกเปลี่ยนชื่อหรือลบไปแล้วจาก Google Drive
             valid_names = set(df.path for df in drive_files)
             for existing_f in os.listdir(output_dir):
                 if existing_f.lower().endswith((".xls", ".xlsx")) and not existing_f.startswith("~$") and not existing_f.startswith("match_result"):
@@ -113,7 +106,6 @@ def download_drive_folder(folder_url=None, output_dir="downloads"):
     except Exception as list_err:
         logger.warning(f"ไม่สามารถดึงรายชื่อไฟล์ด้วย skip_download ได้: {list_err}, กำลังลองแบบ fallback...")
 
-    # Fallback กรณี skip_download มีปัญหา
     try:
         gdown.download_folder(
             url=folder_url,
@@ -135,9 +127,7 @@ class MissingPairError(Exception):
 
 def get_file_data_date(filepath):
     """
-    ตรวจสอบวันที่จริงของข้อมูลในไฟล์:
-    - ถ้าเป็น Report: อ่านวันที่จากคอลัมน์ A (รองรับทั้งวันเดียว เช่น '05/11' และช่วงวัน เช่น '06-08/11')
-    - ถ้าเป็น Master: อ่านวันที่จากชื่อไฟล์ (เช่น 5-11.xls -> '05/11' หรือ 6-8-11.xls -> '06-08/11') หรือจากเนื้อหา
+    ตรวจสอบวันที่จริงของข้อมูลในไฟล์
     คืนค่าเป็น (date_str, sort_key) เช่น ('06-08/11', (11, 8))
     """
     fname = os.path.basename(filepath)
@@ -168,14 +158,12 @@ def get_file_data_date(filepath):
         except Exception as e:
             logger.warning(f"ไม่สามารถอ่านวันที่จากเซลล์ใน {fname}: {e}")
 
-        # สำรอง: ถอดจากชื่อไฟล์ Report_YYYYMMDD...
         m_fn = re.search(r"Report_(\d{4})(\d{2})(\d{2})", fname, re.IGNORECASE)
         if m_fn:
             d, mth = int(m_fn.group(3)), int(m_fn.group(2))
             return f"{d:02d}/{mth:02d}", (mth, d)
 
     else:
-        # Master: ลองอ่านจากเนื้อหาตาราง Express ก่อน (เช่น แถว 'ระหว่างวันที่ 06/11/2569 ถึง 08/11/2569')
         if filepath.lower().endswith(".xls"):
             try:
                 sh = xlrd.open_workbook(filepath, encoding_override="cp874").sheet_by_index(0)
@@ -199,13 +187,11 @@ def get_file_data_date(filepath):
             except Exception as e:
                 logger.warning(f"ไม่สามารถอ่านวันที่จากเซลล์ใน {fname}: {e}")
 
-        # สำรอง Master: ตรวจสอบช่วงวันที่ในชื่อไฟล์ เช่น 6-8-11.xls
         m_rng = re.search(r"(\d{1,2})-(\d{1,2})-(\d{1,2})", fname)
         if m_rng:
             d1, d2, mth = int(m_rng.group(1)), int(m_rng.group(2)), int(m_rng.group(3))
             return f"{d1:02d}-{d2:02d}/{mth:02d}", (mth, d2)
 
-        # สำรอง Master: ตรวจสอบวันเดี่ยว เช่น 5-11.xls, 6-11.xls
         m_single = re.search(r"(\d{1,2})[-_](\d{1,2})", fname)
         if m_single:
             d, mth = int(m_single.group(1)), int(m_single.group(2))
@@ -214,19 +200,16 @@ def get_file_data_date(filepath):
     return None, (0, 0)
 
 
-def scan_and_group_files(search_dirs=None):
-    """
-    สแกนโฟลเดอร์และจัดกลุ่มไฟล์แยกตาม 'วันที่ของข้อมูล'
-    คืนค่าเป็น:
-      date_groups: dict เรียงจากวันล่าสุดไปเก่าสุด
-                   {'06/11': {'report': None, 'master': '...', 'sort_key': (11, 6)}, ...}
-    """
-    if os.path.exists("downloads") and any(f.lower().endswith((".xlsx", ".xls")) for f in os.listdir("downloads")):
-        search_dirs = ["downloads"]
-    elif search_dirs is None:
-        search_dirs = ["downloads", "."]
+def get_all_excel_files(search_dirs=None):
+    """ดึงรายการไฟล์ Excel ทั้งหมดในโฟลเดอร์"""
+    if search_dirs is None:
+        if os.path.exists("downloads") and any(f.lower().endswith((".xlsx", ".xls")) for f in os.listdir("downloads")):
+            search_dirs = ["downloads"]
+        else:
+            search_dirs = ["downloads", "."]
 
     all_files = []
+    seen_names = set()
     for d in search_dirs:
         if os.path.exists(d):
             for f in os.listdir(d):
@@ -234,8 +217,15 @@ def scan_and_group_files(search_dirs=None):
                 if os.path.isfile(fp):
                     name_lower = f.lower()
                     if name_lower.endswith((".xlsx", ".xls")) and not f.startswith("~$") and not name_lower.startswith("match_result"):
-                        all_files.append(fp)
+                        if name_lower not in seen_names:
+                            seen_names.add(name_lower)
+                            all_files.append(fp)
+    return all_files
 
+
+def scan_and_group_files(search_dirs=None):
+    """สแกนโฟลเดอร์และจัดกลุ่มไฟล์แยกตาม 'วันที่ของข้อมูล'"""
+    all_files = get_all_excel_files(search_dirs)
     date_groups = {}
     for fp in all_files:
         fname = os.path.basename(fp)
@@ -257,16 +247,12 @@ def scan_and_group_files(search_dirs=None):
             if not curr or os.path.getmtime(fp) > os.path.getmtime(curr):
                 date_groups[d_str]["master"] = fp
 
-    # เรียงลำดับตามวันที่ล่าสุด (sort_key = (month, day))
     sorted_groups = dict(sorted(date_groups.items(), key=lambda item: item[1]["sort_key"], reverse=True))
     return sorted_groups
 
 
 def check_files_status(chat_id=None):
-    """
-    ตรวจสอบสถานะความพร้อมของไฟล์ใน Google Drive
-    แล้วส่งรายงานสรุปให้ผู้ใช้ทราบว่าวันไหนพร้อม วันไหนขาดไฟล์อะไร
-    """
+    """ตรวจสอบสถานะความพร้อมของไฟล์ใน Google Drive"""
     download_dir = download_drive_folder()
     date_groups = scan_and_group_files([download_dir, "."])
 
@@ -309,9 +295,9 @@ def check_files_status(chat_id=None):
 
     lines.append("────────────────────────")
     if has_ready:
-        lines.append("💡 *พิมพ์คำว่า 'จับคู่เอกสาร' เพื่อเริ่มประมวลผลได้ทันทีค่ะ*")
+        lines.append("💡 *พิมพ์คำว่า 'จับคู่เอกสาร' หรือพิมพ์ชื่อไฟล์ที่ต้องการจับคู่ได้ทันทีค่ะ*")
     else:
-        lines.append("💡 *เมื่ออีกระบบอัปโหลดไฟล์เข้ามาครบแล้ว สามารถพิมพ์ 'จับคู่เอกสาร' ได้ทันทีค่ะ*")
+        lines.append("💡 *เมื่ออีกระบบอัปโหลดไฟล์เข้ามาครบแล้ว สามารถพิมพ์ 'จับคู่เอกสาร' หรือพิมพ์ชื่อไฟล์ได้ทันทีค่ะ*")
 
     full_msg = "\n".join(lines)
     safe_print("\n" + full_msg + "\n")
@@ -320,14 +306,7 @@ def check_files_status(chat_id=None):
 
 
 def resolve_target_date(target_str, date_groups_dict):
-    """
-    จับคู่วันที่จากข้อความที่ผู้ใช้ส่งมาให้ตรงกับ key วันที่ที่มีในระบบอย่างแม่นยำ:
-    - รองรับข้อความที่มี key ตรงๆ เช่น '10-16/11', '17-19/11'
-    - รองรับวันที่แบบช่วง เช่น '17-19/11', '17-19', '10-16/11', '10-16', '6-8/11', '6-8'
-    - รองรับวันที่เดี่ยว เช่น '20-11', '20/11', '19-11', '19/11', '16-11', '16/11', '09/11'
-    - หากระบุวันเดี่ยวหรือวันที่ในชื่อไฟล์ (เช่น '20-11', '20/11' ที่มาจาก 20-11.xls หรือ Report_20261120)
-      จะจับคู่กับกลุ่มวันที่ของไฟล์นั้นให้อัตโนมัติ
-    """
+    """จับคู่วันที่จากข้อความที่ผู้ใช้ส่งมาให้ตรงกับ key วันที่ที่มีในระบบอย่างแม่นยำ"""
     if not target_str or not date_groups_dict:
         return None
 
@@ -340,12 +319,10 @@ def resolve_target_date(target_str, date_groups_dict):
 
     target_str = str(target_str).strip()
 
-    # 1. เช็คว่ามี key ใดใน available_keys ปรากฏในข้อความตรงๆ หรือไม่
     for k in available_keys:
         if k in target_str:
             return k
 
-    # 2. เช็ค pattern วันที่แบบช่วงมีเดือน เช่น 10-16/11 หรือ 17-19/11 หรือ 6-8/11
     m_range = re.search(r'(\d{1,2})\s*[-~]\s*(\d{1,2})[/-](\d{1,2})', target_str)
     if m_range:
         d1, d2, m = int(m_range.group(1)), int(m_range.group(2)), int(m_range.group(3))
@@ -357,7 +334,6 @@ def resolve_target_date(target_str, date_groups_dict):
             if cand == k or cand_short == k:
                 return k
 
-    # 3. เช็ค pattern วันที่แบบช่วงไม่มีเดือน เช่น 17-19 หรือ 10-16 หรือ 6-8
     m_range_no_m = re.search(r'(\d{1,2})\s*[-~]\s*(\d{1,2})', target_str)
     if m_range_no_m:
         d1, d2 = int(m_range_no_m.group(1)), int(m_range_no_m.group(2))
@@ -368,21 +344,18 @@ def resolve_target_date(target_str, date_groups_dict):
                 if (d1 == kd1 and d2 == kd2) or (d1 <= kd1 and d2 >= kd2):
                     return k
 
-    # 4. เช็ค pattern วันที่เดี่ยว เช่น 20/11, 20-11, 19/11, 19-11, 09/11, 9-11
     m_single = re.search(r'(\d{1,2})[/-](\d{1,2})', target_str)
     if m_single:
         d, m = int(m_single.group(1)), int(m_single.group(2))
         cand = f"{d:02d}/{m:02d}"
         if cand in available_keys:
             return cand
-        # ตรวจสอบว่าวัน d และเดือน m ตกอยู่ในช่วงวันของ key ไหนหรือไม่ (เช่น 19/11 อยู่ใน 17-19/11)
         for k in available_keys:
             mr = re.match(r'(\d{1,2})-(\d{1,2})/(\d{1,2})', k)
             if mr:
                 kd1, kd2, km = int(mr.group(1)), int(mr.group(2)), int(mr.group(3))
                 if km == m and kd1 <= d <= kd2:
                     return k
-        # ตรวจสอบกับชื่อไฟล์ master หรือ report ในกลุ่ม (เช่น 20-11.xls หรือ Report_20261120)
         t_dash = f"{d}-{m}"
         t_zero = f"{d:02d}-{m:02d}"
         t_ymd = f"{m:02d}{d:02d}"
@@ -394,7 +367,6 @@ def resolve_target_date(target_str, date_groups_dict):
                 if t_dash in combined or t_zero in combined or t_ymd in combined:
                     return k
 
-    # 5. เช็คตัวเลขวันโดดๆ เช่น 20 หรือ 19
     m_num = re.search(r'\b(\d{1,2})\b', target_str)
     if m_num:
         num = int(m_num.group(1))
@@ -408,79 +380,110 @@ def resolve_target_date(target_str, date_groups_dict):
     return None
 
 
-def extract_two_files_from_text(text, search_dirs=None):
+def resolve_files_from_text(text, search_dirs=None):
     """
-    ดึงคู่ไฟล์ 2 ไฟล์จากข้อความที่ผู้ใช้พิมพ์ใน Telegram โดยตรง
-    เช่น 'จับคู่ 20-11.xls Report_20261120_103902.xlsx' หรือ '20-11.xls กับ Report_20261120_103902.xlsx'
-    คืนค่าเป็น (report_file_path, master_file_path) หรือ None
+    ค้นหาไฟล์จากชื่อไฟล์ที่ผู้ใช้พิมพ์ใน Telegram (รองรับทั้งพิมพ์มา 1 ไฟล์ หรือ 2 ไฟล์):
+    - พิมพ์ 2 ไฟล์ เช่น 'Report_20261208_153426.xlsx 24-7.xls' -> จับคู่ 2 ไฟล์นั้นทันที
+    - พิมพ์ 1 ไฟล์ เช่น 'Report_20261208_153426.xlsx' หรือ '24-7.xls' ->
+      หาไฟล์นั้นก่อน แล้วจับคู่กับไฟล์อีกฝั่ง (Master หรือ Report) ที่มีวันที่ตรงกันให้อัตโนมัติ
+    คืนค่าเป็น dict:
+      {"status": "ready", "report": rep_fp, "master": mast_fp, "date_str": d_str}
+      หรือ {"status": "missing_pair", "found_file": fp, "missing_side": "Master"/"Report", "date_str": d_str}
+      หรือ {"status": "not_found_name", "requested_names": [...]}
+      หรือ None (กรณีข้อความไม่ได้ระบุชื่อไฟล์)
     """
     if not text:
         return None
 
-    if search_dirs is None:
-        search_dirs = ["downloads", "."] if os.path.exists("downloads") else ["."]
-
-    all_files = []
-    for d in search_dirs:
-        if os.path.exists(d):
-            for f in os.listdir(d):
-                if f.lower().endswith((".xls", ".xlsx")) and not f.startswith("~$") and not f.startswith("match_result"):
-                    all_files.append(os.path.join(d, f))
-
-    # เรียงจากชื่อไฟล์ที่ยาวที่สุดไปสั้น เพื่อไม่ให้ substring สับสน (เช่น 6-11.xls ไปชนกับ 16-11.xls)
+    all_files = get_all_excel_files(search_dirs)
     all_files.sort(key=lambda x: len(os.path.basename(x)), reverse=True)
 
     found = []
     text_remaining = text
 
-    # 1. ค้นหาชื่อไฟล์แบบเต็ม (รวมนามสกุล เช่น 20-11.xls, Report_20261120_103902.xlsx)
+    # 1. ค้นหาชื่อไฟล์เต็ม (รวม .xls / .xlsx) แบบ case-insensitive
     for fp in all_files:
         bn = os.path.basename(fp)
-        pattern = r"(?<![0-9a-zA-Z_])" + re.escape(bn) + r"(?![0-9a-zA-Z_])"
+        pattern = r"(?<![0-9a-zA-Z_.-])" + re.escape(bn) + r"(?![0-9a-zA-Z_.-])"
         if re.search(pattern, text_remaining, re.IGNORECASE):
             found.append(fp)
             text_remaining = re.sub(pattern, " ", text_remaining, flags=re.IGNORECASE)
 
-    # 2. ค้นหาชื่อไฟล์แบบตัดนามสกุลออก (เช่น 20-11, Report_20261120_103902)
+    # 2. ค้นหาชื่อไฟล์แบบตัดนามสกุลออก (เช่น Report_20261208_153426 หรือ 24-7)
     if len(found) < 2:
         for fp in all_files:
             if fp in found:
                 continue
             bn_no_ext = os.path.splitext(os.path.basename(fp))[0]
             if len(bn_no_ext) >= 3:
-                pattern = r"(?<![0-9a-zA-Z_])" + re.escape(bn_no_ext) + r"(?![0-9a-zA-Z_])"
+                pattern = r"(?<![0-9a-zA-Z_.-])" + re.escape(bn_no_ext) + r"(?![0-9a-zA-Z_.-])"
                 if re.search(pattern, text_remaining, re.IGNORECASE):
                     found.append(fp)
                     text_remaining = re.sub(pattern, " ", text_remaining, flags=re.IGNORECASE)
 
-    # 3. หากพบครบ 2 ไฟล์ ให้แยกแยะว่าไฟล์ไหนคือ Report และไฟล์ไหนคือ Master
-    if len(found) == 2:
+    # กรณีพบครบ 2 ไฟล์
+    if len(found) >= 2:
         f1, f2 = found[0], found[1]
         is_rep1 = "report" in os.path.basename(f1).lower()
         is_rep2 = "report" in os.path.basename(f2).lower()
         if is_rep1 and not is_rep2:
-            return f1, f2
+            rep_f, mast_f = f1, f2
         elif is_rep2 and not is_rep1:
-            return f2, f1
+            rep_f, mast_f = f2, f1
         else:
-            return f1, f2
+            rep_f, mast_f = f1, f2
+        d_str, _ = get_file_data_date(rep_f)
+        return {"status": "ready", "report": rep_f, "master": mast_f, "date_str": d_str}
+
+    # กรณีพบ 1 ไฟล์ -> ค้นหาไฟล์คู่ของมันในโฟลเดอร์ให้อัตโนมัติ
+    if len(found) == 1:
+        f1 = found[0]
+        is_rep1 = "report" in os.path.basename(f1).lower()
+        d_str, s_key = get_file_data_date(f1)
+        date_groups = scan_and_group_files(search_dirs)
+
+        # 1) หาจากกลุ่มวันที่ตรงกัน
+        if d_str and d_str in date_groups:
+            grp = date_groups[d_str]
+            pair_fp = grp["master"] if is_rep1 else grp["report"]
+            if pair_fp:
+                rep_f = f1 if is_rep1 else pair_fp
+                mast_f = pair_fp if is_rep1 else f1
+                return {"status": "ready", "report": rep_f, "master": mast_f, "date_str": d_str}
+
+        # 2) ถ้าวันที่ในเซลล์เป็นช่วงวัน (เช่น Master 24/11-08/12) แต่ Report มีวันสิ้นสุด 08/12 -> เทียบจาก sort_key (เดือน, วันสิ้นสุด)
+        if s_key != (0, 0):
+            for k, grp in date_groups.items():
+                if grp["sort_key"] == s_key:
+                    pair_fp = grp["master"] if is_rep1 else grp["report"]
+                    if pair_fp:
+                        rep_f = f1 if is_rep1 else pair_fp
+                        mast_f = pair_fp if is_rep1 else f1
+                        return {"status": "ready", "report": rep_f, "master": mast_f, "date_str": k}
+
+        missing_side = "Master" if is_rep1 else "Report"
+        return {
+            "status": "missing_pair",
+            "found_file": f1,
+            "missing_side": missing_side,
+            "date_str": d_str or "ไม่ทราบวันที่"
+        }
+
+    # กรณีผู้ใช้พิมพ์ชื่อไฟล์ลงท้าย .xls / .xlsx มา แต่ไม่ตรงกับไฟล์ใดใน Google Drive เลย
+    explicit_names = re.findall(r"[^\s'\"`]+\.xlsx?", text, re.IGNORECASE)
+    if explicit_names:
+        return {"status": "not_found_name", "requested_names": explicit_names}
 
     return None
 
 
 def find_target_files(search_dirs=None, target_date=None):
-    """
-    ค้นหาคู่ไฟล์ที่ตรงกันตาม 'วันที่ของข้อมูล' อย่างปลอดภัย:
-    1. หากระบุ target_date (เช่น '17-19/11', '20-11', '05/11') -> ดึงคู่วันที่นั้น
-    2. หากไม่ระบุ -> ดึงวันที่ล่าสุดที่สมบูรณ์ทั้ง 2 ฝั่ง
-       หากวันล่าสุดยังมีไฟล์แค่ระบบเดียว จะแจ้งเตือนให้รออย่างชัดเจน
-    """
+    """ค้นหาคู่ไฟล์ที่ตรงกันตาม 'วันที่ของข้อมูล'"""
     date_groups = scan_and_group_files(search_dirs)
 
     if not date_groups:
         raise FileNotFoundError("ไม่พบไฟล์ Excel ในโฟลเดอร์สำหรับประมวลผล")
 
-    # กรณีระบุวันที่เจาะจง
     if target_date:
         norm_date = resolve_target_date(target_date, date_groups)
         if not norm_date:
@@ -495,22 +498,18 @@ def find_target_files(search_dirs=None, target_date=None):
             raise MissingPairError(f"ไฟล์ของวันที่ {norm_date} ยังไม่ครบ (ขาดไฟล์ {missing})")
         return info["report"], info["master"], norm_date
 
-    # กรณีไม่ระบุวันที่: ตรวจสอบวันล่าสุด
     dates_list = list(date_groups.keys())
     latest_date = dates_list[0]
     latest_info = date_groups[latest_date]
 
-    # ถ้าวันล่าสุดมีครบทั้ง 2 ไฟล์ -> ดำเนินการได้เลย
     if latest_info["report"] and latest_info["master"]:
         logger.info(f"พบคู่ไฟล์สมบูรณ์ของวันล่าสุด {latest_date}: Report={latest_info['report']}, Master={latest_info['master']}")
         return latest_info["report"], latest_info["master"], latest_date
 
-    # ถ้าวันล่าสุดมีแค่ 1 ระบบ -> แจ้งเตือนว่ากำลังรออีกระบบ
     present = "Master" if latest_info["master"] else "Report"
     missing = "Report" if latest_info["master"] else "Master"
     present_file = os.path.basename(latest_info["master"] or latest_info["report"])
 
-    # ตรวจสอบดูว่ามีวันก่อนหน้าที่มีไฟล์ครบหรือไม่
     ready_dates = [d for d, inf in date_groups.items() if inf["report"] and inf["master"]]
     ready_hint = f"\n*(💡 วันที่พร้อมจับคู่ตอนนี้คือ {ready_dates[0]} สามารถพิมพ์ 'จับคู่เอกสาร {ready_dates[0]}' ได้ค่ะ)*" if ready_dates else ""
 
@@ -534,13 +533,7 @@ def parse_amount(val):
 
 
 def read_master_file(filepath):
-    """
-    อ่านไฟล์ Master ประจำวัน (เช่น 5-11.xls, 6-11.xls, 8-11.xls)
-    รับประกันว่าอ่านครบทุกแถวข้อมูล ไม่ให้มีแถวใดตกหล่น (รวมถึงแถวที่เป็น *PJ เช่น แถว 533):
-    1. กลุ่ม PJ และ *PJ: นำมาบันทึกใน master_rows และ pj_master เพื่อจับคู่กับบิลขายสด
-    2. กลุ่ม V: นำมาบันทึกใน master_rows และ v_master เพื่อจับคู่กับบิลภาษี
-    3. กลุ่ม *V: บันทึกใน master_rows (เพื่อให้รายงานครบทุกแถว) แต่ไม่ใส่ใน v_master เพื่อไม่ให้จับคู่กับยอดเงินตามคำสั่ง
-    """
+    """อ่านไฟล์ Master ประจำวัน"""
     master_rows = []
     pj_master = {}
     v_master = {}
@@ -574,7 +567,6 @@ def read_master_file(filepath):
                 v_master[m_v_num.group(1)] = info
 
         elif u.startswith("*V"):
-            # เอกสาร *V อยู่ใน master_rows เพื่อให้ครบทุกแถว แต่ไม่ใส่ใน v_master จึงไม่ถูกนำมา match
             info["is_cancelled_v"] = True
 
     if filepath.lower().endswith(".xls"):
@@ -588,7 +580,7 @@ def read_master_file(filepath):
             if sh.ncols < 2:
                 continue
 
-            doc_cell = sh.cell_value(r, 1)  # Col B
+            doc_cell = sh.cell_value(r, 1)
             doc_raw = str(doc_cell).strip()
             if not doc_raw or doc_raw == "เลขที่เอกสาร":
                 continue
@@ -610,7 +602,7 @@ def read_master_file(filepath):
         wb = openpyxl.load_workbook(filepath, data_only=True)
         ws = wb.active
         for r in range(1, ws.max_row + 1):
-            doc_cell = ws.cell(r, 2).value  # Col B
+            doc_cell = ws.cell(r, 2).value
             doc_raw = str(doc_cell or "").strip()
             if not doc_raw or doc_raw == "เลขที่เอกสาร":
                 continue
@@ -634,11 +626,7 @@ def read_master_file(filepath):
 
 
 def read_report_file(filepath):
-    """
-    อ่านไฟล์ Report_*.xlsx
-    สกัด: วันเวลา, รหัสรายการ, ยอดเงิน (Col D), หมายเหตุ (Col I)
-    และกรองเฉพาะแถวที่มีการระบุเลขที่บิลขายจริง
-    """
+    """อ่านไฟล์ Report_*.xlsx"""
     wb = openpyxl.load_workbook(filepath, data_only=True)
     ws = wb.active
 
@@ -651,7 +639,6 @@ def read_report_file(filepath):
         status_val = ws.cell(r, 8).value
         note_val = ws.cell(r, 9).value
 
-        # กรองแถวว่าง
         if time_val is None and code_val is None and amount_val is None and note_val is None:
             continue
 
@@ -659,16 +646,13 @@ def read_report_file(filepath):
         note_str = str(note_val or "").strip()
         code_str = str(code_val or "").strip()
 
-        # กรองรายการปิดสิ้นวัน/เติมเงินทอน/นำเงินออก ที่ไม่ใช่บิลขายและไม่มีหมายเหตุบิล
         if type_str in ("ปิดสิ้นวัน", "เติมเงินทอน", "ถอนเงิน", "นำเงินออกระหว่างวัน") and not note_str:
             continue
 
-        # ถ้าไม่มีหมายเหตุ และรหัสรายการไม่ได้ขึ้นต้นด้วย PJ, V ให้ข้ามไป
         u_code = code_str.upper()
         if not note_str and not any(u_code.startswith(p) for p in ("PJ", "V")):
             continue
 
-        # ตรวจสอบว่าใน note หรือ code มีตัวเลขบิลหรือไม่
         if not re.search(r"\d{4,}", note_str) and not any(u_code.startswith(p) for p in ("PJ", "V")):
             continue
 
@@ -687,13 +671,7 @@ def read_report_file(filepath):
 
 
 def process_matching(report_rows, master_rows, pj_master, v_master):
-    """
-    ทำการ Match ข้อมูลระหว่าง Report และ Master (เหลือแค่ PJ กับ V ไม่รวม *V):
-    - ถ้าใน Report มีเครื่องหมาย '/' (เช่น 594378/69) หรือมีตัวอักษร V -> จับคู่เฉพาะกลุ่ม V
-    - ถ้าใน Report เป็นตัวเลขล้วน ไม่มี '/' (เช่น 594399, 1547564) หรือมี PJ -> จับคู่เฉพาะกลุ่ม PJ เท่านั้น (ไม่จับคู่ข้ามกับ V.../69)
-    - เอกสารที่เป็น *V (เอกสารยกเลิกใน Express) ถูกตัดออก ไม่นำมา match
-    - ตรวจสอบยอดเงิน (Report ยอดเงิน Col D == Master มูลค่าสุทธิ Col M)
-    """
+    """ทำการ Match ข้อมูลระหว่าง Report และ Master"""
     matched_list = []
     mismatch_list = []
     not_found_report = []
@@ -707,11 +685,9 @@ def process_matching(report_rows, master_rows, pj_master, v_master):
         r_num = item["report_row"]
         u_code = code.upper()
 
-        # ข้ามหากมีการระบุเป็น *V ใน Report
         if note.strip().upper().startswith("*V") or u_code.startswith("*V"):
             continue
 
-        # แยกประเภท: ถ้ามีเครื่องหมาย '/' หรือ 'v' ให้ค้นหาเฉพาะในกลุ่ม V
         is_v_group = ("/" in note) or ("v" in note.lower()) or u_code.startswith("V")
         target_dict = v_master if is_v_group else pj_master
 
@@ -806,7 +782,7 @@ def process_matching(report_rows, master_rows, pj_master, v_master):
 
 
 def style_excel_sheet(ws, title_color="1F4E79"):
-    """จัดแต่งหน้าตาตาราง Excel ให้สวยงาม อ่านง่ายระดับมืออาชีพ"""
+    """จัดแต่งหน้าตาตาราง Excel ให้สวยงาม"""
     ws.views.sheetView[0].showGridLines = True
 
     header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
@@ -860,10 +836,9 @@ def style_excel_sheet(ws, title_color="1F4E79"):
 
 
 def create_result_excel(result, report_name, master_name, output_path="match_result.xlsx"):
-    """สร้างไฟล์ Excel สรุปผล ที่มีหลายชีต ครอบคลุมทั้งสรุปผลและรายละเอียด"""
+    """สร้างไฟล์ Excel สรุปผล"""
     wb = openpyxl.Workbook()
 
-    # --- Sheet 1: สรุปภาพรวม ---
     ws_summary = wb.active
     ws_summary.title = "สรุปภาพรวม"
     ws_summary.views.sheetView[0].showGridLines = True
@@ -979,11 +954,7 @@ def send_telegram(summary_text, file_path=None, chat_id=None):
 
 
 def upload_to_google_drive(file_path):
-    """
-    อัปโหลดไฟล์ผลลัพธ์ไปยัง Google Drive Folder
-    รองรับทั้ง Google Apps Script Web App (GDRIVE_UPLOAD_URL)
-    และ Google Service Account (GDRIVE_SERVICE_ACCOUNT_JSON)
-    """
+    """อัปโหลดไฟล์ผลลัพธ์ไปยัง Google Drive Folder"""
     upload_url = os.environ.get("GDRIVE_UPLOAD_URL", "").strip()
     service_account_json = os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
     filename = os.path.basename(file_path)
@@ -1037,23 +1008,18 @@ def upload_to_google_drive(file_path):
         except Exception as e:
             logger.error(f"เกิดข้อผิดพลาดในการอัปโหลดผ่าน Service Account: {e}")
     else:
-        logger.info(
-            f"ℹ️ ไฟล์ '{filename}' ถูกบันทึกไว้ในระบบเรียบร้อยแล้ว\n"
-            f"(หากต้องการให้อัปโหลดเข้า Google Drive อัตโนมัติ สามารถเพิ่ม GDRIVE_UPLOAD_URL ใน Secrets)"
-        )
+        logger.info(f"ℹ️ ไฟล์ '{filename}' ถูกบันทึกไว้ในระบบเรียบร้อยแล้ว")
 
     return False
 
 
 def run_matching_job(report_file=None, master_file=None, chat_id=None, target_date=None):
-    """ฟังก์ชันประมวลผลการ Match ข้อมูลหลัก (รองรับเฉพาะ PJ และ V ตามกฎใหม่ ไม่รวม *V)"""
+    """ฟังก์ชันประมวลผลการ Match ข้อมูลหลัก"""
     logger.info("=== เริ่มต้นกระบวนการ Match ข้อมูล (PJ, V) ===")
     target_chat = chat_id or TELEGRAM_CHAT_ID
 
-    # 1. ดาวน์โหลดไฟล์จาก Google Drive
     download_dir = download_drive_folder()
 
-    # 2. ค้นหาไฟล์ Report และไฟล์ Master ตามวันที่ของข้อมูลจริง
     matched_date_str = None
     if not report_file or not master_file:
         try:
@@ -1071,25 +1037,21 @@ def run_matching_job(report_file=None, master_file=None, chat_id=None, target_da
             logger.error(f"ไม่สามารถค้นหาคู่ไฟล์ได้: {fe}")
             send_telegram(f"❌ *ไม่สามารถค้นหาคู่ไฟล์ได้:*\n`{str(fe)}`", chat_id=target_chat)
             return None
+    else:
+        matched_date_str, _ = get_file_data_date(report_file)
 
-    # 3. อ่านและเตรียมข้อมูล
     report_rows = read_report_file(report_file)
     master_rows, pj_master, v_master = read_master_file(master_file)
 
-    # 4. ทำการ Match ข้อมูล (เฉพาะ PJ และ V)
     result = process_matching(report_rows, master_rows, pj_master, v_master)
 
-    # 5. สร้างไฟล์ Excel สรุปผล
     date_str = datetime.now().strftime("%Y%m%d")
     output_excel = f"match_result_{date_str}.xlsx"
     create_result_excel(result, report_file, master_file, output_excel)
-
     shutil.copyfile(output_excel, "match_result.xlsx")
 
-    # 6. อัปโหลดเข้า Google Drive (ถ้ามีการตั้งค่า)
     upload_to_google_drive(output_excel)
 
-    # 7. เตรียมข้อความสรุป
     n_match = len(result["matched"])
     n_mismatch = len(result["mismatched"])
     n_not_found = len(result["not_found_report"])
@@ -1114,15 +1076,13 @@ def run_matching_job(report_file=None, master_file=None, chat_id=None, target_da
     )
 
     safe_print("\n" + summary_msg + "\n")
-
-    # 8. ส่งผลลัพธ์เข้า Telegram
     send_telegram(summary_msg, output_excel, chat_id=target_chat)
     logger.info("=== เสร็จสิ้นกระบวนการทำงานเรียบร้อย ===")
     return result
 
 
 def send_chat_action(chat_id, action="typing"):
-    """ส่งสัญญาณสถานะกำลังพิมพ์ใน Telegram ให้ผู้ใช้ทราบทันทีว่าบอทกำลังประมวลผล"""
+    """ส่งสัญญาณสถานะกำลังพิมพ์ใน Telegram"""
     if not TELEGRAM_TOKEN or not chat_id:
         return
     try:
@@ -1135,8 +1095,155 @@ def send_chat_action(chat_id, action="typing"):
         pass
 
 
+def handle_telegram_message(chat_id, text):
+    """ประมวลผลข้อความคำสั่งจาก Telegram 1 ข้อความ (ใช้ร่วมกันทั้งโหมด Listener และโหมดรันครั้งเดียว)"""
+    text = str(text or "").strip()
+    if not text:
+        return
+
+    logger.info(f"กำลังประมวลผลข้อความจาก Chat ID {chat_id}: '{text}'")
+    text_clean = text.lower().strip()
+    send_chat_action(chat_id, "typing")
+
+    # 1. ตรวจสอบว่าผู้ใช้พิมพ์ชื่อไฟล์ (1 ไฟล์ หรือ 2 ไฟล์) มาในข้อความหรือไม่
+    resolved = resolve_files_from_text(text)
+    if (not resolved or resolved.get("status") == "not_found_name") and (".xls" in text_clean or "report" in text_clean):
+        download_drive_folder()
+        resolved = resolve_files_from_text(text)
+
+    if resolved:
+        status = resolved.get("status")
+        if status == "ready":
+            rep_f = resolved["report"]
+            mast_f = resolved["master"]
+            send_telegram(
+                f"⏳ *น้องบิ๊นท์พบไฟล์และจับคู่ให้เรียบร้อยแล้วค่ะ!*\n"
+                f"📁 *Report:* `{os.path.basename(rep_f)}`\n"
+                f"📁 *Master:* `{os.path.basename(mast_f)}`\n\n"
+                f"กำลังประมวลผล กรุณารอสักครู่นะคะ...",
+                chat_id=chat_id
+            )
+            try:
+                run_matching_job(report_file=rep_f, master_file=mast_f, chat_id=chat_id)
+            except Exception as err:
+                logger.error(f"เกิดข้อผิดพลาดในการประมวลผล: {err}", exc_info=True)
+                send_telegram(f"❌ *เกิดข้อผิดพลาดในการประมวลผล:*\n`{str(err)}`", chat_id=chat_id)
+            return
+
+        elif status == "missing_pair":
+            found_name = os.path.basename(resolved["found_file"])
+            missing_side = resolved["missing_side"]
+            d_str = resolved["date_str"]
+            send_telegram(
+                f"⚠️ *พบไฟล์ `{found_name}` (วันที่ข้อมูล {d_str}) ในระบบแล้วค่ะ*\n"
+                f"แต่ยังขาดไฟล์ฝั่ง *{missing_side}* ของวันที่ {d_str} สำหรับนำมาจับคู่ค่ะ\n\n"
+                f"💡 *หากต้องการจับคู่ข้ามวัน กรุณาพิมพ์ชื่อทั้ง 2 ไฟล์พร้อมกัน* เช่น:\n"
+                f"`{found_name} 24-7.xls`",
+                chat_id=chat_id
+            )
+            return
+
+        elif status == "not_found_name":
+            req_list = ", ".join(f"`{n}`" for n in resolved["requested_names"])
+            avail = [os.path.basename(f) for f in get_all_excel_files()]
+            avail_text = "\n".join(f"• `{n}`" for n in avail[:15]) if avail else "• *(ไม่มีไฟล์ Excel ใน Google Drive)*"
+            send_telegram(
+                f"❌ *ไม่พบไฟล์ชื่อ {req_list} ใน Google Drive ค่ะ*\n\n"
+                f"📂 *รายชื่อไฟล์ที่มีอยู่ในระบบตอนนี้:*\n{avail_text}",
+                chat_id=chat_id
+            )
+            return
+
+    # 2. คำสั่ง: ตรวจสอบไฟล์
+    if any(k in text_clean for k in ("ตรวจสอบไฟล์", "ตรวจไฟล์", "เช็คไฟล์", "status", "check", "update", "อัปเดต", "อัพเดต", "ไฟล์ใหม่", "ดูไฟล์", "มีไฟล์")):
+        send_telegram("⏳ *น้องบิ๊นท์กำลังตรวจสอบไฟล์ใน Google Drive กรุณารอสักครู่นะคะ...*", chat_id=chat_id)
+        try:
+            check_files_status(chat_id=chat_id)
+        except Exception as err:
+            logger.error(f"เกิดข้อผิดพลาดในการตรวจสอบไฟล์: {err}", exc_info=True)
+            send_telegram(f"❌ *เกิดข้อผิดพลาดในการตรวจสอบไฟล์:*\n`{str(err)}`", chat_id=chat_id)
+
+    # 3. คำสั่ง: จับคู่เอกสาร
+    elif any(k in text_clean for k in ("จับคู่เอกสาร", "จับคู่ข้อมูล", "จับคู่", "match data", "matchdata", "match", "/match")):
+        temp_groups = scan_and_group_files()
+        req_date = resolve_target_date(text, temp_groups)
+
+        date_text = f" ของวันที่ {req_date}" if req_date else " (รอบล่าสุด)"
+        send_telegram(
+            f"⏳ *น้องบิ๊นท์ได้รับคำสั่ง จับคู่เอกสาร{date_text} เรียบร้อยแล้วค่ะ!*\n"
+            "กำลังดาวน์โหลดไฟล์และตรวจสอบความพร้อม กรุณารอสักครู่นะคะ...",
+            chat_id=chat_id
+        )
+        try:
+            run_matching_job(chat_id=chat_id, target_date=req_date)
+        except Exception as err:
+            logger.error(f"เกิดข้อผิดพลาดในการประมวลผล: {err}", exc_info=True)
+            send_telegram(f"❌ *เกิดข้อผิดพลาดในการประมวลผล:*\n`{str(err)}`", chat_id=chat_id)
+
+    elif text_clean in ("/start", "/help", "help", "คำสั่ง", "เมนู", "menu"):
+        send_telegram(
+            "👋 *สวัสดีค่ะ! น้องบิ๊นท์ ยินดีต้อนรับสู่ระบบตรวจยอดบิล (PJ, V)*\n\n"
+            "💡 *คำสั่งที่รองรับ:*\n"
+            "• *พิมพ์ชื่อไฟล์* (เช่น `Report_20261208_153426.xlsx` หรือ `Report_20261208_153426.xlsx 24-7.xls`) ➔ จับคู่ไฟล์ที่ระบุทันที\n"
+            "• *ตรวจสอบไฟล์* ➔ เช็คไฟล์ทั้งหมดใน Google Drive\n"
+            "• *จับคู่เอกสาร* หรือ *จับคู่เอกสาร [วันที่]* ➔ จับคู่อัตโนมัติ",
+            chat_id=chat_id
+        )
+
+    else:
+        send_telegram(
+            "👋 *สวัสดีค่ะ น้องบิ๊นท์ ได้รับข้อความแล้วค่ะ*\n\n"
+            "💡 *สามารถสั่งงานได้ดังนี้เลยนะคะ:*\n"
+            "• พิมพ์ *ชื่อไฟล์* (เช่น `Report_20261208_153426.xlsx` หรือ `Report_20261208_153426.xlsx 24-7.xls`)\n"
+            "• พิมพ์ *ตรวจสอบไฟล์* ➔ ตรวจเช็คไฟล์ล่าสุดใน Google Drive\n"
+            "• พิมพ์ *จับคู่เอกสาร* ➔ จับคู่ข้อมูลอัตโนมัติ",
+            chat_id=chat_id
+        )
+
+
+def process_pending_telegram_updates():
+    """ดึงข้อความล่าสุดที่ค้างอยู่ใน Telegram มาประมวลผล (สำหรับโหมดรันผ่าน GitHub Actions)"""
+    if not TELEGRAM_TOKEN:
+        return False
+
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
+        res = requests.get(url, params={"timeout": 5}, timeout=15)
+        if res.status_code != 200:
+            return False
+
+        data = res.json()
+        updates = data.get("result", [])
+        if not updates:
+            return False
+
+        # เคลียร์คิวข้อความเก่าใน Telegram เพื่อไม่ให้รันซ้ำในรอบถัดไป
+        last_update_id = updates[-1]["update_id"]
+        requests.get(url, params={"offset": last_update_id + 1, "timeout": 1}, timeout=10)
+
+        # ดึงเฉพาะข้อความล่าสุดที่มี text
+        latest_msg = None
+        for upd in reversed(updates):
+            msg = upd.get("message")
+            if msg and msg.get("text"):
+                latest_msg = msg
+                break
+
+        if latest_msg:
+            chat_id = latest_msg.get("chat", {}).get("id")
+            text = latest_msg.get("text", "").strip()
+            if text and not text.startswith("/start"):
+                logger.info(f"พบคำสั่งค้างใน Telegram: '{text}' กำลังประมวลผลตามคำสั่ง...")
+                handle_telegram_message(chat_id, text)
+                return True
+    except Exception as e:
+        logger.warning(f"ไม่สามารถตรวจสอบข้อความค้างใน Telegram ได้: {e}")
+
+    return False
+
+
 def acquire_single_instance_lock():
-    """ป้องกันไม่ให้เปิด bot listener ซ้อนกันหลาย process ซึ่งจะทำให้ getUpdates ชนกันและข้อความหาย"""
+    """ป้องกันไม่ให้เปิด bot listener ซ้อนกันหลาย process"""
     import fcntl
     lock_file = "/tmp/match_bot_listener.lock"
     try:
@@ -1146,22 +1253,22 @@ def acquire_single_instance_lock():
         f.flush()
         return f
     except (IOError, BlockingIOError):
-        logger.warning("⚠️ มี process bot listener ตัวอื่นกำลังทำงานอยู่แล้ว! ปิดตัวลงเพื่อไม่ให้แย่งรับข้อความ Telegram")
+        logger.warning("⚠️ มี process bot listener ตัวอื่นกำลังทำงานอยู่แล้ว!")
         sys.exit(0)
 
 
 def start_telegram_listener():
-    """โหมดรันเป็น Bot Listener ตลอดเวลา รองรับคำสั่ง 'ตรวจสอบไฟล์' และ 'จับคู่เอกสาร'"""
+    """โหมดรันเป็น Bot Listener ตลอดเวลา"""
     _lock = acquire_single_instance_lock()
     logger.info("🤖 น้องบิ๊นท์ กำลังออนไลน์และพร้อมรับคำสั่ง...")
     offset = None
 
     send_telegram(
         "🤖 *สวัสดีค่ะ น้องบิ๊นท์ พร้อมช่วยตรวจสอบยอดบิลแล้วค่ะ!*\n\n"
-        "💡 *คำสั่งภาษาไทยที่รองรับ:*\n"
-        "• *ตรวจสอบไฟล์* ➔ ให้น้องบิ๊นท์เช็คดูว่าใน Google Drive มีไฟล์วันไหนบ้าง และระบบไหนส่งมาแล้วบ้าง\n"
-        "• *จับคู่เอกสาร* ➔ สั่งให้น้องบิ๊นท์จับคู่และส่งรายงาน Excel เข้า Telegram ทันที\n"
-        "• *จับคู่เอกสาร [วันที่]* ➔ เจาะจงจับคู่ของวันที่ต้องการ (เช่น `จับคู่เอกสาร 05/11`)",
+        "💡 *คำสั่งที่รองรับ:*\n"
+        "• *พิมพ์ชื่อไฟล์* (เช่น `Report_20261208_153426.xlsx` หรือ `Report_20261208_153426.xlsx 24-7.xls`)\n"
+        "• *ตรวจสอบไฟล์* ➔ เช็คไฟล์ใน Google Drive\n"
+        "• *จับคู่เอกสาร* หรือ *จับคู่เอกสาร [วันที่]* ➔ จับคู่อัตโนมัติ",
         chat_id=TELEGRAM_CHAT_ID
     )
 
@@ -1190,85 +1297,9 @@ def start_telegram_listener():
                 if not msg:
                     continue
 
-                chat = msg.get("chat", {})
-                chat_id = chat.get("id")
+                chat_id = msg.get("chat", {}).get("id")
                 text = str(msg.get("text", "")).strip()
-
-                logger.info(f"ได้รับข้อความจาก Chat ID {chat_id}: '{text}'")
-                text_clean = text.lower().strip()
-                send_chat_action(chat_id, "typing")
-
-                # 1. ตรวจสอบว่าผู้ใช้พิมพ์ระบุชื่อไฟล์ 2 ไฟล์โดยตรงหรือไม่ (เช่น "จับคู่ 20-11.xls Report_20261120_103902.xlsx")
-                file_pair = extract_two_files_from_text(text)
-                if not file_pair and (".xls" in text_clean or "report" in text_clean):
-                    # ถ้าพบคำว่า .xls หรือ report ในข้อความแต่ยังหาไฟล์ในเครื่องไม่เจอ ให้ดาวน์โหลดไฟล์จาก Google Drive ก่อนแล้วค้นหาอีกครั้ง
-                    download_drive_folder()
-                    file_pair = extract_two_files_from_text(text)
-
-                if file_pair:
-                    rep_f, mast_f = file_pair
-                    rep_name = os.path.basename(rep_f)
-                    mast_name = os.path.basename(mast_f)
-                    send_telegram(
-                        f"⏳ *น้องบิ๊นท์ได้รับคำสั่ง จับคู่ไฟล์ตามที่ระบุเรียบร้อยแล้วค่ะ!*\n"
-                        f"📁 *Report:* `{rep_name}`\n"
-                        f"📁 *Master:* `{mast_name}`\n\n"
-                        f"กำลังประมวลผล กรุณารอสักครู่นะคะ...",
-                        chat_id=chat_id
-                    )
-                    try:
-                        run_matching_job(report_file=rep_f, master_file=mast_f, chat_id=chat_id)
-                    except Exception as err:
-                        logger.error(f"เกิดข้อผิดพลาดในการประมวลผล: {err}", exc_info=True)
-                        send_telegram(f"❌ *เกิดข้อผิดพลาดในการประมวลผล:*\n`{str(err)}`", chat_id=chat_id)
-
-                # 2. คำสั่ง: ตรวจสอบไฟล์ (status, check, update, อัปเดต, ไฟล์ใหม่, ฯลฯ)
-                elif any(k in text_clean for k in ("ตรวจสอบไฟล์", "ตรวจไฟล์", "เช็คไฟล์", "status", "check", "update", "อัปเดต", "อัพเดต", "ไฟล์ใหม่", "ดูไฟล์", "มีไฟล์")):
-                    send_telegram("⏳ *น้องบิ๊นท์กำลังตรวจสอบไฟล์ใน Google Drive กรุณารอสักครู่นะคะ...*", chat_id=chat_id)
-                    try:
-                        check_files_status(chat_id=chat_id)
-                    except Exception as err:
-                        logger.error(f"เกิดข้อผิดพลาดในการตรวจสอบไฟล์: {err}", exc_info=True)
-                        send_telegram(f"❌ *เกิดข้อผิดพลาดในการตรวจสอบไฟล์:*\n`{str(err)}`", chat_id=chat_id)
-
-                # 3. คำสั่ง: จับคู่เอกสาร (match data, match)
-                elif any(k in text_clean for k in ("จับคู่เอกสาร", "จับคู่ข้อมูล", "จับคู่", "match data", "matchdata", "match", "/match")):
-                    # ตรวจสอบว่ามีการระบุวันที่หรือไม่ (รองรับทั้งช่วงวัน 17-19/11, วันเดี่ยว 20/11, 19/11, 16/11 และการ forward/copy บล็อกสถานะ)
-                    temp_groups = scan_and_group_files()
-                    req_date = resolve_target_date(text, temp_groups)
-
-                    date_text = f" ของวันที่ {req_date}" if req_date else " (รอบล่าสุด)"
-                    send_telegram(
-                        f"⏳ *น้องบิ๊นท์ได้รับคำสั่ง จับคู่เอกสาร{date_text} เรียบร้อยแล้วค่ะ!*\n"
-                        "กำลังดาวน์โหลดไฟล์และตรวจสอบความพร้อม กรุณารอสักครู่นะคะ...",
-                        chat_id=chat_id
-                    )
-                    try:
-                        run_matching_job(chat_id=chat_id, target_date=req_date)
-                    except Exception as err:
-                        logger.error(f"เกิดข้อผิดพลาดในการประมวลผล: {err}", exc_info=True)
-                        send_telegram(f"❌ *เกิดข้อผิดพลาดในการประมวลผล:*\n`{str(err)}`", chat_id=chat_id)
-
-                elif text_clean in ("/start", "/help", "help", "คำสั่ง", "เมนู", "menu"):
-                    send_telegram(
-                        "👋 *สวัสดีค่ะ! น้องบิ๊นท์ ยินดีต้อนรับสู่ระบบตรวจยอดบิล (PJ, V)*\n\n"
-                        "💡 *คำสั่งภาษาไทยที่รองรับ:*\n"
-                        "• *ตรวจสอบไฟล์* ➔ ให้น้องบิ๊นท์ตรวจเช็คว่าใน Google Drive มีไฟล์วันไหนเข้ามาบ้าง และคู่ไหนพร้อมจับคู่แล้ว\n"
-                        "• *จับคู่เอกสาร* ➔ เริ่มการตรวจสอบและจับคู่ข้อมูลยอดขายอัตโนมัติ (เฉพาะบิล PJ และ V)\n"
-                        "• *จับคู่เอกสาร [วันที่]* (เช่น `จับคู่เอกสาร 20-11` หรือ `จับคู่ 17-19/11`) ➔ ระบุวันที่ที่ต้องการจับคู่ได้ค่ะ\n"
-                        "• *พิมพ์ชื่อ 2 ไฟล์ที่ต้องการจับคู่* (เช่น `จับคู่ 20-11.xls Report_20261120_103902.xlsx` หรือ `20-11.xls กับ Report_20261120_103902.xlsx`) ➔ เลือกจับคู่ 2 ไฟล์ที่ต้องการได้ทันทีค่ะ",
-                        chat_id=chat_id
-                    )
-
-                else:
-                    send_telegram(
-                        "👋 *สวัสดีค่ะ น้องบิ๊นท์ ได้รับข้อความแล้วค่ะ*\n\n"
-                        "💡 *สามารถสั่งงานได้ดังนี้เลยนะคะ:*\n"
-                        "• พิมพ์ *ตรวจสอบไฟล์* ➔ ให้น้องบิ๊นท์ตรวจเช็คไฟล์ล่าสุดใน Google Drive\n"
-                        "• พิมพ์ *จับคู่เอกสาร* ➔ ทำการตรวจสอบและสรุปยอดบิลส่งไฟล์ Excel ให้ทันทีค่ะ\n"
-                        "• พิมพ์ *ชื่อ 2 ไฟล์* (เช่น `20-11.xls Report_20261120_103902.xlsx`) ➔ เลือกจับคู่ 2 ไฟล์ที่ต้องการได้ทันทีค่ะ",
-                        chat_id=chat_id
-                    )
+                handle_telegram_message(chat_id, text)
 
         except requests.exceptions.RequestException as re_err:
             logger.warning(f"Connection error: {re_err}, retrying in 5s...")
@@ -1284,7 +1315,6 @@ def main():
     elif "--check" in sys.argv or "--status" in sys.argv or "-c" in sys.argv:
         check_files_status()
     else:
-        # ตรวจสอบว่ามีการระบุชื่อไฟล์ผ่าน argument หรือไม่
         rep_file = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") and os.path.exists(sys.argv[1]) else None
         mast_file = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("-") and os.path.exists(sys.argv[2]) else None
         target_d = None
@@ -1292,6 +1322,12 @@ def main():
             if not arg.startswith("-") and not os.path.exists(arg):
                 target_d = arg
                 break
+
+        # หากไม่ได้ส่ง argument มา ให้เช็คก่อนว่ามีคำสั่ง/ชื่อไฟล์พิมพ์ค้างไว้ใน Telegram หรือไม่
+        if not rep_file and not mast_file and not target_d:
+            if process_pending_telegram_updates():
+                return
+
         run_matching_job(report_file=rep_file, master_file=mast_file, target_date=target_d)
 
 
