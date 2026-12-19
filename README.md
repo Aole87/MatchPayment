@@ -29,6 +29,12 @@ pip install -r requirements.txt
 python app.py            # แล้วเปิด http://localhost:8080/
 ```
 
+รันด้วย Docker:
+```bash
+docker compose up -d --build   # แล้วเปิด http://localhost:8090
+docker compose down            # ปิด
+```
+
 บน Cloud Run ใช้ Dockerfile เดิมได้เลย หน้าเว็บอยู่ที่ `/` ส่วน Telegram webhook ยังอยู่ที่ `/webhook` และ health check ย้ายไปที่ `/health`
 
 ---

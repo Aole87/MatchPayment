@@ -1,0 +1,13 @@
+# เปิดหน้าเว็บจับคู่ไฟล์ด้วย Docker: docker compose up -d --build แล้วเปิด http://localhost:8090
+services:
+  web:
+    build: .
+    image: matchpayment-web
+    ports:
+      - "8090:8080"
+    environment:
+      - PORT=8080
+      # ใส่ค่าใน .env ถ้าต้องการใช้ Telegram webhook ด้วย (ไม่บังคับสำหรับหน้าเว็บ)
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+    restart: unless-stopped
