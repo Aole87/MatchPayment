@@ -18,6 +18,27 @@
 
 ---
 
+## 🌐 จับคู่ผ่านหน้าเว็บ (แนบไฟล์แล้วดาวน์โหลดผล)
+
+เปิดหน้าเว็บ แนบไฟล์ **Report (.xlsx)** และ **Master (.xls/.xlsx)** แล้วกด "จับคู่เอกสาร" ระบบจะใช้กฎการจับคู่เดียวกับบอท แสดงสรุปผลบนหน้าเว็บ และมีปุ่มดาวน์โหลด `match_result_<วันที่>.xlsx` ทันที (ไม่ต้องใช้ Google Drive หรือ Telegram)
+
+รันในเครื่อง:
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python app.py            # แล้วเปิด http://localhost:8080/
+```
+
+รันด้วย Docker:
+```bash
+docker compose up -d --build   # แล้วเปิด http://localhost:8090
+docker compose down            # ปิด
+```
+
+บน Cloud Run ใช้ Dockerfile เดิมได้เลย หน้าเว็บอยู่ที่ `/` ส่วน Telegram webhook ยังอยู่ที่ `/webhook` และ health check ย้ายไปที่ `/health`
+
+---
+
 ## 📱 คำสั่งใช้งานผ่าน Telegram Bot (คุยกับน้องบิ๊นท์)
 
 คุณสามารถส่งข้อความหาน้องบิ๊นท์ใน Telegram ได้โดยตรงด้วยคำสั่งภาษาไทย:
