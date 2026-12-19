@@ -532,6 +532,32 @@ def parse_amount(val):
         return 0.0
 
 
+MASTER_DEFAULT_COLUMNS = {"doc": 1, "customer": 3, "before": 8, "net": 12}
+
+
+def detect_master_columns(rows, max_scan=40):
+    """หาตำแหน่งคอลัมน์ของไฟล์ Master จากแถวหัวตาราง (แถวที่มีคำว่า 'เลขที่เอกสาร')
+    รองรับรายงานหลายรูปแบบ เช่น รายงานแบบเต็ม (มูลค่าสุทธิอยู่คอลัมน์ M)
+    และ 'รายงานสรุปใบขายสด ตามเอกสาร' (มูลค่าสุทธิอยู่คอลัมน์ F)
+    ถ้าหาหัวตารางไม่เจอ จะใช้ตำแหน่งเดิม B / D / I / M"""
+    cols = dict(MASTER_DEFAULT_COLUMNS)
+    for row in rows[:max_scan]:
+        labels = [re.sub(r"\s+", "", str(v or "")) for v in row]
+        if "เลขที่เอกสาร" not in labels:
+            continue
+        found = {"doc": labels.index("เลขที่เอกสาร"), "customer": None, "before": None, "net": None}
+        for i, lab in enumerate(labels):
+            if found["customer"] is None and lab.startswith("ชื่อ") and ("ลูกหนี้" in lab or "ลูกค้า" in lab):
+                found["customer"] = i
+            elif found["net"] is None and "มูลค่าสุทธิ" in lab:
+                found["net"] = i
+            elif found["before"] is None and ("ก่อนภาษี" in lab or "ก่อนVAT" in lab.upper()):
+                found["before"] = i
+        if found["net"] is not None:
+            return found
+    return cols
+
+
 def read_master_file(filepath):
     """อ่านไฟล์ Master ประจำวัน"""
     master_rows = []
@@ -575,51 +601,32 @@ def read_master_file(filepath):
         except Exception:
             wb = xlrd.open_workbook(filepath)
         sh = wb.sheet_by_index(0)
-
-        for r in range(sh.nrows):
-            if sh.ncols < 2:
-                continue
-
-            doc_cell = sh.cell_value(r, 1)
-            doc_raw = str(doc_cell).strip()
-            if not doc_raw or doc_raw == "เลขที่เอกสาร":
-                continue
-
-            u = doc_raw.upper()
-            if u.startswith(("PJ", "*PJ", "V", "*V")):
-                cust_name = str(sh.cell_value(r, 3)).strip() if sh.ncols > 3 else ""
-                val_before = parse_amount(sh.cell_value(r, 8)) if sh.ncols > 8 else 0.0
-                val_net = parse_amount(sh.cell_value(r, 12)) if sh.ncols > 12 else 0.0
-
-                index_master_doc({
-                    "master_row": r + 1,
-                    "doc_no_raw": doc_raw,
-                    "customer_name": cust_name,
-                    "val_before": val_before,
-                    "val_net": val_net
-                })
+        rows = [[sh.cell_value(r, c) for c in range(sh.ncols)] for r in range(sh.nrows)]
     else:
         wb = openpyxl.load_workbook(filepath, data_only=True)
         ws = wb.active
-        for r in range(1, ws.max_row + 1):
-            doc_cell = ws.cell(r, 2).value
-            doc_raw = str(doc_cell or "").strip()
-            if not doc_raw or doc_raw == "เลขที่เอกสาร":
-                continue
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
 
-            u = doc_raw.upper()
-            if u.startswith(("PJ", "*PJ", "V", "*V")):
-                cust_name = str(ws.cell(r, 4).value or "").strip()
-                val_before = parse_amount(ws.cell(r, 9).value)
-                val_net = parse_amount(ws.cell(r, 13).value)
+    cols = detect_master_columns(rows)
+    logger.info(f"คอลัมน์ไฟล์ Master: {cols}")
 
-                index_master_doc({
-                    "master_row": r,
-                    "doc_no_raw": doc_raw,
-                    "customer_name": cust_name,
-                    "val_before": val_before,
-                    "val_net": val_net
-                })
+    def cell(row, idx):
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    for r, row in enumerate(rows):
+        doc_raw = str(cell(row, cols["doc"]) or "").strip()
+        if not doc_raw or doc_raw == "เลขที่เอกสาร":
+            continue
+
+        u = doc_raw.upper()
+        if u.startswith(("PJ", "*PJ", "V", "*V")):
+            index_master_doc({
+                "master_row": r + 1,
+                "doc_no_raw": doc_raw,
+                "customer_name": str(cell(row, cols["customer"]) or "").strip(),
+                "val_before": parse_amount(cell(row, cols["before"])),
+                "val_net": parse_amount(cell(row, cols["net"])),
+            })
 
     logger.info(f"อ่านไฟล์ Master สำเร็จ: ครบทั้งหมด {len(master_rows)} รายการ (PJ/*PJ: {len(pj_master)} คีย์, V: {len(v_master)} คีย์)")
     return master_rows, pj_master, v_master
