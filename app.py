@@ -2,8 +2,11 @@ import os
 import threading
 from flask import Flask, request, jsonify
 from match_bot import handle_telegram_message, logger
+from web import web
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024  # จำกัดขนาดไฟล์อัปโหลดรวม 30 MB
+app.register_blueprint(web)
 
 
 def process_telegram_update(data):
@@ -22,7 +25,7 @@ def process_telegram_update(data):
         logger.error(f"เกิดข้อผิดพลาดในการประมวลผล Webhook: {e}", exc_info=True)
 
 
-@app.route("/", methods=["GET"])
+@app.route("/health", methods=["GET"])
 def health_check():
     return "N'Binto Cloud Run Webhook is Active!", 200
 

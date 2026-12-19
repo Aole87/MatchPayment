@@ -910,6 +910,16 @@ def create_result_excel(result, report_name, master_name, output_path="match_res
     return output_path
 
 
+def match_files(report_file, master_file, output_path):
+    """จับคู่ไฟล์ Report กับ Master แล้วสร้างไฟล์ Excel ผลลัพธ์ (ไม่ดาวน์โหลด/ไม่ส่ง Telegram)
+    ใช้ร่วมกันระหว่างหน้าเว็บอัปโหลดไฟล์และงานอื่น ๆ คืนค่า dict ผลการจับคู่"""
+    report_rows = read_report_file(report_file)
+    master_rows, pj_master, v_master = read_master_file(master_file)
+    result = process_matching(report_rows, master_rows, pj_master, v_master)
+    create_result_excel(result, report_file, master_file, output_path)
+    return result
+
+
 def send_telegram(summary_text, file_path=None, chat_id=None):
     """ส่งข้อความสรุปผลและส่งไฟล์รายงานเข้า Telegram"""
     target_chat = str(chat_id or TELEGRAM_CHAT_ID).strip()
@@ -1040,14 +1050,9 @@ def run_matching_job(report_file=None, master_file=None, chat_id=None, target_da
     else:
         matched_date_str, _ = get_file_data_date(report_file)
 
-    report_rows = read_report_file(report_file)
-    master_rows, pj_master, v_master = read_master_file(master_file)
-
-    result = process_matching(report_rows, master_rows, pj_master, v_master)
-
     date_str = datetime.now().strftime("%Y%m%d")
     output_excel = f"match_result_{date_str}.xlsx"
-    create_result_excel(result, report_file, master_file, output_excel)
+    result = match_files(report_file, master_file, output_excel)
     shutil.copyfile(output_excel, "match_result.xlsx")
 
     upload_to_google_drive(output_excel)
